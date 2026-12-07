@@ -14,7 +14,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
-import jwt
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,8 +21,7 @@ from pydantic import BaseModel, Field
 
 from .database import get_db, init_db
 
-VERSION = "1.0.0"
-JWT_SECRET = os.environ.get("LLMCHAT_SECRET", secrets.token_hex(32))
+VERSION = "1.0.1"
 FRONTEND_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "frontend")
 
 app = FastAPI(title="LLM Chat", version=VERSION)
