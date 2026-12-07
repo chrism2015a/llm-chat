@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LLM Chat</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <!-- Auth screen -->
+  <div id="auth-screen" class="auth-screen hidden">
+    <div class="auth-card">
+      <h1>LLM Chat</h1>
+      <p class="subtitle">Connect to OpenAI, local models, and more</p>
+      <div class="tabs">
+        <button class="tab active" data-tab="login">Sign In</button>
+        <button class="tab" data-tab="register">Register</button>
+      </div>
+      <form id="login-form">
+        <input type="text" id="login-username" placeholder="Username" required autocomplete="username" />
+        <input type="password" id="login-password" placeholder="Password" required autocomplete="current-password" />
+        <button type="submit" class="btn primary">Sign In</button>
+      </form>
+      <form id="register-form" class="hidden">
+        <input type="text" id="reg-username" placeholder="Username" required minlength="2" />
+        <input type="password" id="reg-password" placeholder="Password" required minlength="6" />
+        <input type="password" id="reg-confirm" placeholder="Confirm password" required />
+        <button type="submit" class="btn primary">Create Account</button>
+      </form>
+      <p id="auth-error" class="error hidden"></p>
+    </div>
+  </div>
+
+  <!-- Main app -->
+  <div id="app" class="app hidden">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <span class="logo">LLM Chat</span>
+        <button class="icon-btn" id="new-chat-btn" title="New chat">＋</button>
+      </div>
+      <nav class="convo-list" id="convo-list"></nav>
+      <div class="sidebar-footer">
+        <div class="usage-bar-wrap" id="usage-wrap" title="Token usage">
+          <div class="usage-bar" id="usage-bar"></div>
+          <span class="usage-text" id="usage-text"></span>
+        </div>
+        <div class="user-row">
+          <span id="user-display"></span>
+          <button class="icon-btn" id="settings-btn" title="Settings">⚙</button>
+          <button class="icon-btn hidden" id="admin-btn" title="Admin">🛡</button>
+          <button class="icon-btn" id="logout-btn" title="Sign out">⏻</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="chat-header">
+        <button class="icon-btn" id="sidebar-toggle">☰</button>
+        <select id="provider-select" title="Provider"></select>
+        <select id="model-select" title="Model"></select>
+        <span id="status" class="status"></span>
+      </header>
+      <div class="messages" id="messages">
+        <div class="empty-state" id="empty-state">
+          <h2>Start a conversation</h2>
+          <p>Select a provider and model above, then type a message.</p>
+        </div>
+      </div>
+      <footer class="composer">
+        <textarea id="input" placeholder="Type a message…" rows="1"></textarea>
+        <button id="send-btn" class="btn primary" title="Send">➤</button>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Settings modal -->
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-card">
+      <h2>Settings</h2>
+      <label>System prompt
+        <textarea id="sys-prompt" rows="3" placeholder="Optional system prompt for all chats"></textarea>
+      </label>
+      <label>Max context messages
+        <input type="number" id="max-ctx" min="2" max="500" value="40" />
+      </label>
+      <div class="modal-actions">
+        <button class="btn" id="settings-cancel">Cancel</button>
+        <button class="btn primary" id="settings-save">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin modal -->
+  <div id="admin-modal" class="modal hidden">
+    <div class="modal-card wide">
+      <h2>Administration</h2>
+      <div class="tabs">
+        <button class="tab active" data-admin-tab="providers">Providers</button>
+        <button class="tab" data-admin-tab="users">Users &amp; Limits</button>
+      </div>
+
+      <div id="admin-providers">
+        <table class="admin-table" id="providers-table">
+          <thead><tr><th>Name</th><th>Type</th><th>Base URL</th><th>Models</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <h3>Add provider</h3>
+        <form id="provider-form" class="provider-form">
+          <input type="text" id="prov-name" placeholder="Name (e.g. OpenAI)" required />
+          <select id="prov-type">
+            <option value="openai">Paid API (OpenAI-compatible)</option>
+            <option value="openai_local">Local (Ollama / LM Studio)</option>
+          </select>
+          <input type="text" id="prov-url" placeholder="Base URL (e.g. https://api.openai.com or http://localhost:11434)" required />
+          <input type="password" id="prov-key" placeholder="API key (leave blank for local)" />
+          <input type="text" id="prov-models" placeholder="Model allowlist (comma-separated, blank = all)" />
+          <button type="submit" class="btn primary">Add</button>
+        </form>
+      </div>
+
+      <div id="admin-users" class="hidden">
+        <table class="admin-table" id="users-table">
+          <thead><tr><th>User</th><th>Admin</th><th>Total tokens</th><th>Limit</th><th>Period</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="modal-actions">
+        <button class="btn" id="admin-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
