@@ -9,7 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -20,8 +22,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .database import get_db, init_db
+from .tools_comfyui import ToolError, execute_tool
 
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 FRONTEND_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "frontend")
 
 app = FastAPI(title="LLM Chat", version=VERSION)
@@ -126,6 +129,15 @@ class UsageLimitSelfRequest(BaseModel):
 class SettingsRequest(BaseModel):
     system_prompt: str = ""
     max_context_messages: int = Field(ge=2, le=500)
+
+
+class ToolRequest(BaseModel):
+    name: str
+    tool_type: str  # comfyui (more types can be added)
+    description: str = ""
+    config: dict = Field(default_factory=dict)
+    trigger_keywords: str = ""
+    is_active: bool = True
 
 
 # ---------------------------------------------------------------------------
@@ -496,6 +508,142 @@ def my_usage(user: dict = Depends(get_current_user)):
 
 
 # ---------------------------------------------------------------------------
+# Tools (external integrations, e.g. ComfyUI)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/tools")
+def list_tools(user: dict = Depends(get_current_user)):
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT * FROM tools WHERE is_active = 1 ORDER BY name"
+    ).fetchall()
+    conn.close()
+    return [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "tool_type": r["tool_type"],
+            "description": r["description"],
+            "trigger_keywords": [k.strip() for k in r["trigger_keywords"].split(",") if k.strip()],
+        }
+        for r in rows
+    ]
+
+
+@app.get("/api/admin/tools")
+def admin_list_tools(user: dict = Depends(get_current_user)):
+    require_admin(user)
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM tools ORDER BY name").fetchall()
+    conn.close()
+    return [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "tool_type": r["tool_type"],
+            "description": r["description"],
+            "config": json.loads(r["config"]),
+            "trigger_keywords": r["trigger_keywords"],
+            "is_active": bool(r["is_active"]),
+        }
+        for r in rows
+    ]
+
+
+@app.post("/api/admin/tools")
+def add_tool(body: ToolRequest, user: dict = Depends(get_current_user)):
+    require_admin(user)
+    if body.tool_type not in ("comfyui",):
+        raise HTTPException(status_code=400, detail=f"Unsupported tool type: {body.tool_type}")
+    conn = get_db()
+    try:
+        cur = conn.execute(
+            """INSERT INTO tools (name, tool_type, description, config, trigger_keywords, is_active)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (body.name.strip(), body.tool_type, body.description,
+             json.dumps(body.config), body.trigger_keywords, int(body.is_active)),
+        )
+        conn.commit()
+        tid = cur.lastrowid
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail=f"Tool '{body.name}' already exists")
+    finally:
+        conn.close()
+    return {"id": tid}
+
+
+@app.put("/api/admin/tools/{tool_id}")
+def update_tool(tool_id: int, body: ToolRequest, user: dict = Depends(get_current_user)):
+    require_admin(user)
+    if body.tool_type not in ("comfyui",):
+        raise HTTPException(status_code=400, detail=f"Unsupported tool type: {body.tool_type}")
+    conn = get_db()
+    conn.execute(
+        """UPDATE tools SET name=?, tool_type=?, description=?, config=?,
+           trigger_keywords=?, is_active=? WHERE id=?""",
+        (body.name.strip(), body.tool_type, body.description,
+         json.dumps(body.config), body.trigger_keywords, int(body.is_active), tool_id),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.delete("/api/admin/tools/{tool_id}")
+def delete_tool(tool_id: int, user: dict = Depends(get_current_user)):
+    require_admin(user)
+    conn = get_db()
+    conn.execute("DELETE FROM tools WHERE id = ?", (tool_id,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/tools/{tool_id}/run")
+async def run_tool_direct(tool_id: int, body: dict, user: dict = Depends(get_current_user)):
+    """Run a tool directly from the UI (bypasses chat detection)."""
+    conn = get_db()
+    row = conn.execute(
+        "SELECT * FROM tools WHERE id = ? AND is_active = 1", (tool_id,)
+    ).fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Tool not found")
+    try:
+        return await execute_tool(dict(row), body.get("params", {}))
+    except ToolError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+def detect_tool_invocation(conn, text: str) -> tuple[dict | None, dict]:
+    """Match a user message against active tools.
+
+    Returns (tool_row, params). Triggers when the message contains a tool's
+    trigger keyword or its name, optionally with an explicit
+    ``/toolname arg`` style command.
+    """
+    stripped = text.strip()
+    cmd_match = re.match(r"^/(\S+)\s*(.*)$", stripped, re.DOTALL)
+    rows = conn.execute("SELECT * FROM tools WHERE is_active = 1").fetchall()
+    tools = [dict(r) for r in rows]
+
+    if cmd_match:
+        name = cmd_match.group(1).lower()
+        args = cmd_match.group(2)
+        for t in tools:
+            if t["name"].lower() == name:
+                return t, {"prompt": args}
+        return None, {}
+
+    lowered = stripped.lower()
+    for t in tools:
+        keywords = [k.strip().lower() for k in t["trigger_keywords"].split(",") if k.strip()]
+        if t["name"].lower() in lowered or any(k in lowered for k in keywords):
+            return t, {"prompt": stripped}
+    return None, {}
+
+
+# ---------------------------------------------------------------------------
 # Chat route (streaming SSE)
 # ---------------------------------------------------------------------------
 
@@ -543,8 +691,36 @@ async def chat(body: ChatRequest, user: dict = Depends(get_current_user)):
     for m in body.messages[-max_ctx:]:
         payload_messages.append({"role": m.role, "content": m.content})
 
-    req_body = {"model": body.model, "messages": payload_messages, "stream": body.stream}
+    # Tool invocation: detect and run any matching tool before calling the LLM
+    last_user_msg = body.messages[-1].content if body.messages else ""
+    tool_row, tool_params = detect_tool_invocation(conn, last_user_msg)
+    tool_result = None
+    if tool_row:
+        conn.close()
+        try:
+            tool_result = await execute_tool(tool_row, tool_params)
+        except ToolError as exc:
+            tool_result = {"tool": tool_row["name"], "error": str(exc)}
+        conn = get_db()
+    else:
+        conn.close()
 
+    if tool_result is not None:
+        tool_summary = json.dumps(tool_result)
+        if "error" in tool_result:
+            llm_note = (
+                f"[System: tool '{tool_result.get('tool', 'unknown')}' was invoked but failed: "
+                f"{tool_result['error']}. Inform the user the tool call failed and why.]"
+            )
+        else:
+            llm_note = (
+                f"[System: tool '{tool_result.get('tool', 'unknown')}' ran successfully. "
+                f"Result: {tool_summary}. The generated artifacts are displayed to the user "
+                f"below your message. Acknowledge what you did briefly.]"
+            )
+        payload_messages.append({"role": "user", "content": llm_note})
+
+    req_body = {"model": body.model, "messages": payload_messages, "stream": body.stream}
     conn.close()
 
     async def stream_response():
@@ -601,6 +777,24 @@ async def chat(body: ChatRequest, user: dict = Depends(get_current_user)):
 
         total_tokens = prompt_tokens + completion_tokens
         conn = get_db()
+        stored = conn.execute(
+            "SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ?", (cid,)
+        ).fetchone()["n"]
+        if stored == 0:
+            # First turn: persist the whole client-sent history (assistant
+            # message appended after it).
+            for m in body.messages:
+                conn.execute(
+                    "INSERT INTO messages (conversation_id, role, content, model, prompt_tokens, completion_tokens) VALUES (?, ?, ?, ?, ?, ?)",
+                    (cid, m.role, m.content, "", estimate_tokens(m.content) if m.role == "user" else 0, 0),
+                )
+        else:
+            # Subsequent turns: only the latest user message is new.
+            if body.messages and body.messages[-1].role == "user":
+                conn.execute(
+                    "INSERT INTO messages (conversation_id, role, content, model, prompt_tokens, completion_tokens) VALUES (?, ?, ?, ?, ?, ?)",
+                    (cid, "user", body.messages[-1].content, "", estimate_tokens(body.messages[-1].content), 0),
+                )
         conn.execute(
             "INSERT INTO messages (conversation_id, role, content, model, prompt_tokens, completion_tokens) VALUES (?, ?, ?, ?, ?, ?)",
             (cid, "assistant", full_content, body.model, prompt_tokens, completion_tokens),
@@ -609,18 +803,20 @@ async def chat(body: ChatRequest, user: dict = Depends(get_current_user)):
             "INSERT INTO token_usage (user_id, tokens) VALUES (?, ?)",
             (user["id"], total_tokens),
         )
-        if body.messages and body.messages[0].role == "user":
-            conn.execute(
-                "INSERT INTO messages (conversation_id, role, content, model, prompt_tokens, completion_tokens) VALUES (?, ?, ?, ?, ?, ?)",
-                (cid, "user", body.messages[0].content, "", estimate_tokens(body.messages[0].content), 0),
-            )
         conn.commit()
         usage_row = conn.execute(
             "SELECT COALESCE(SUM(tokens),0) AS t FROM token_usage WHERE user_id = ?",
             (user["id"],),
         ).fetchone()
         conn.close()
-        yield f"data: {json.dumps({'done': True, 'conversation_id': cid, 'usage': {'total': usage_row['t'], 'prompt': prompt_tokens, 'completion': completion_tokens}})}\n\n"
+        done_payload = {
+            "done": True,
+            "conversation_id": cid,
+            "usage": {"total": usage_row["t"], "prompt": prompt_tokens, "completion": completion_tokens},
+        }
+        if tool_result is not None:
+            done_payload["tool_result"] = tool_result
+        yield f"data: {json.dumps(done_payload)}\n\n"
 
     return StreamingResponse(
         stream_response(),
@@ -631,26 +827,6 @@ async def chat(body: ChatRequest, user: dict = Depends(get_current_user)):
             "Connection": "keep-alive",
         },
     )
-
-
-@app.post("/api/chat/user-message")
-def save_user_message(body: dict, user: dict = Depends(get_current_user)):
-    """Store the user message (called after chat completes with full history)."""
-    cid = body.get("conversation_id")
-    content = body.get("content", "")
-    if not cid or not content:
-        return {"ok": False}
-    conn = get_db()
-    conn.execute(
-        "SELECT id FROM conversations WHERE id = ? AND user_id = ?", (cid, user["id"])
-    ).fetchone()
-    conn.execute(
-        "INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)",
-        (cid, "user", content),
-    )
-    conn.commit()
-    conn.close()
-    return {"ok": True}
 
 
 # ---------------------------------------------------------------------------

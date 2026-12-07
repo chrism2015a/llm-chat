@@ -139,6 +139,18 @@ body {
   padding: .7rem 1rem; border-radius: var(--radius); line-height: 1.55;
   white-space: pre-wrap; word-break: break-word; font-size: .95rem;
 }
+.msg.tool { justify-content: flex-start; }
+.tool-result {
+  background: var(--assistant-bubble); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: .7rem 1rem; max-width: 100%;
+}
+.tool-header { font-size: .8rem; color: var(--text-dim); margin-bottom: .5rem; }
+.tool-image {
+  max-width: 320px; max-height: 320px; border-radius: 6px; display: block;
+  margin-top: .25rem;
+}
+.tool-error { color: var(--danger); font-size: .85rem; }
+
 .msg.user { justify-content: flex-end; }
 .msg.user .bubble { background: var(--user-bubble); border-bottom-right-radius: 2px; }
 .msg.assistant .bubble { background: var(--assistant-bubble); border: 1px solid var(--border); border-bottom-left-radius: 2px; }

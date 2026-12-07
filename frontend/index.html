@@ -96,6 +96,7 @@
       <h2>Administration</h2>
       <div class="tabs">
         <button class="tab active" data-admin-tab="providers">Providers</button>
+        <button class="tab" data-admin-tab="tools">Tools</button>
         <button class="tab" data-admin-tab="users">Users &amp; Limits</button>
       </div>
 
@@ -114,6 +115,29 @@
           <input type="text" id="prov-url" placeholder="Base URL (e.g. https://api.openai.com or http://localhost:11434)" required />
           <input type="password" id="prov-key" placeholder="API key (leave blank for local)" />
           <input type="text" id="prov-models" placeholder="Model allowlist (comma-separated, blank = all)" />
+          <button type="submit" class="btn primary">Add</button>
+        </form>
+      </div>
+
+      <div id="admin-tools" class="hidden">
+        <table class="admin-table" id="tools-table">
+          <thead><tr><th>Name</th><th>Type</th><th>Description</th><th>Triggers</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <h3>Add tool</h3>
+        <form id="tool-form" class="provider-form">
+          <input type="text" id="tool-name" placeholder="Name (e.g. ComfyUI Image Gen)" required />
+          <select id="tool-type">
+            <option value="comfyui">ComfyUI (image generation)</option>
+          </select>
+          <input type="text" id="tool-desc" placeholder="Description (shown to users)" />
+          <input type="text" id="tool-keywords" placeholder="Trigger keywords (comma-separated, e.g. generate image,draw)" />
+          <textarea id="tool-config" rows="6" placeholder='Config JSON, e.g.
+{
+  "base_url": "http://localhost:8188",
+  "workflow": "{...ComfyUI API workflow with {prompt} placeholder...}",
+  "width": 1024, "height": 1024, "steps": 20, "cfg": 7
+}'></textarea>
           <button type="submit" class="btn primary">Add</button>
         </form>
       </div>

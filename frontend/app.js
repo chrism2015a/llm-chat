@@ -303,6 +303,7 @@ async function send() {
           if (parsed.done) {
             newCid = parsed.conversation_id;
             if (parsed.usage) setStatus(`${parsed.usage.total} tokens used this period`);
+            if (parsed.tool_result) renderToolResult(parsed.tool_result);
           }
         } catch (e) {
           if (e.message && !e.message.includes("JSON")) throw e;
@@ -331,6 +332,42 @@ function setStatus(msg, isError) {
   const el = $("#status");
   el.textContent = msg;
   el.style.color = isError ? "var(--danger)" : "";
+}
+
+function renderToolResult(result) {
+  const div = document.createElement("div");
+  div.className = "msg tool";
+  const wrap = document.createElement("div");
+  wrap.className = "tool-result";
+  if (result.error) {
+    wrap.innerHTML = `<div class="tool-header">⚠ Tool: <b></b></div><div class="tool-error"></div>`;
+    wrap.querySelector("b").textContent = result.tool || "unknown";
+    wrap.querySelector(".tool-error").textContent = result.error;
+  } else {
+    const header = document.createElement("div");
+    header.className = "tool-header";
+    header.innerHTML = `🔧 Tool: <b></b>`;
+    header.querySelector("b").textContent = result.tool || "unknown";
+    wrap.appendChild(header);
+    for (const r of result.results || []) {
+      if (r.type === "image") {
+        const img = document.createElement("img");
+        img.src = r.url;
+        img.className = "tool-image";
+        img.loading = "lazy";
+        img.addEventListener("error", () => {
+          img.replaceWith(Object.assign(document.createElement("div"), {
+            className: "tool-error",
+            textContent: `Image unavailable: ${r.url}`,
+          }));
+        });
+        wrap.appendChild(img);
+      }
+    }
+  }
+  div.appendChild(wrap);
+  $("#messages").appendChild(div);
+  $("#messages").scrollTop = $("#messages").scrollHeight;
 }
 
 // ---------- Usage ----------
@@ -378,6 +415,7 @@ $("#settings-save").addEventListener("click", async () => {
 $("#admin-btn").addEventListener("click", () => {
   $("#admin-modal").classList.remove("hidden");
   loadAdminProviders();
+  loadAdminTools();
   loadAdminUsers();
 });
 $("#admin-close").addEventListener("click", () => $("#admin-modal").classList.add("hidden"));
@@ -387,8 +425,61 @@ document.querySelectorAll(".tab[data-admin-tab]").forEach((tab) => {
     document.querySelectorAll(".tab[data-admin-tab]").forEach((t) => t.classList.remove("active"));
     tab.classList.add("active");
     $("#admin-providers").classList.toggle("hidden", tab.dataset.adminTab !== "providers");
+    $("#admin-tools").classList.toggle("hidden", tab.dataset.adminTab !== "tools");
     $("#admin-users").classList.toggle("hidden", tab.dataset.adminTab !== "users");
   });
+});
+
+// ---------- Tools (admin) ----------
+async function loadAdminTools() {
+  const tbody = $("#tools-table tbody");
+  let tools;
+  try {
+    tools = await api("/api/admin/tools");
+  } catch {
+    return;
+  }
+  tbody.innerHTML = "";
+  for (const t of tools) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td></td><td></td><td></td><td></td><td><button class="btn danger">Remove</button></td>`;
+    const cells = tr.querySelectorAll("td");
+    cells[0].textContent = t.name;
+    cells[1].textContent = t.tool_type;
+    cells[2].textContent = t.description;
+    cells[3].textContent = t.trigger_keywords;
+    cells[4].querySelector("button").addEventListener("click", async () => {
+      if (!confirm(`Remove tool "${t.name}"?`)) return;
+      await api(`/api/admin/tools/${t.id}`, { method: "DELETE" });
+      await loadAdminTools();
+    });
+    tbody.appendChild(tr);
+  }
+}
+
+$("#tool-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  let config;
+  try {
+    config = JSON.parse($("#tool-config").value || "{}");
+  } catch {
+    alert("Config must be valid JSON");
+    return;
+  }
+  await api("/api/admin/tools", {
+    method: "POST",
+    body: {
+      name: $("#tool-name").value,
+      tool_type: $("#tool-type").value,
+      description: $("#tool-desc").value,
+      trigger_keywords: $("#tool-keywords").value,
+      config,
+      is_active: true,
+    },
+  });
+  e.target.reset();
+  $("#tool-config").value = "";
+  await loadAdminTools();
 });
 
 async function loadAdminProviders() {
